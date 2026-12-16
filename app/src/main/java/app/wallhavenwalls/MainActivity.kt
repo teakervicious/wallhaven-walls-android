@@ -29,6 +29,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -36,6 +37,7 @@ import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -75,8 +77,19 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            MaterialTheme(colorScheme = if (isSystemInDarkTheme()) DarkScheme else LightScheme) {
-                Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) { Main() }
+            var cfg by remember { mutableStateOf(Cfg.load(this@MainActivity)) }
+            val sysDark = isSystemInDarkTheme()
+            val dark = when (cfg.theme) { "light" -> false; "dark" -> true; else -> sysDark }
+            val view = LocalView.current
+            SideEffect {
+                val c = WindowCompat.getInsetsController(window, view)
+                c.isAppearanceLightStatusBars = !dark
+                c.isAppearanceLightNavigationBars = !dark
+            }
+            MaterialTheme(colorScheme = if (dark) DarkScheme else LightScheme) {
+                Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                    Main(cfg, dark) { n -> cfg = n; n.save(this@MainActivity) }
+                }
             }
         }
     }
@@ -120,7 +133,7 @@ fun SwitchRow(label: String, v: Boolean, on: (Boolean) -> Unit) {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun Tile(w: Wall, aspect: Float, selected: Boolean, done: Boolean, selMode: Boolean, onClick: () -> Unit, onLong: () -> Unit) {
+fun Tile(w: Wall, aspect: Float, lang: String, selected: Boolean, done: Boolean, selMode: Boolean, onClick: () -> Unit, onLong: () -> Unit) {
     val primary = MaterialTheme.colorScheme.primary
     Box(
         Modifier.fillMaxWidth().aspectRatio(aspect).clip(RoundedCornerShape(22.dp))
@@ -134,7 +147,7 @@ fun Tile(w: Wall, aspect: Float, selected: Boolean, done: Boolean, selMode: Bool
             color = Color.White, fontSize = 11.sp,
         )
         if (done) Text(
-            "✓ Скачано", Modifier.align(Alignment.TopStart).padding(8.dp)
+            tx(lang, "done_badge"), Modifier.align(Alignment.TopStart).padding(8.dp)
                 .background(Color(0xCC1FAA59), CircleShape).padding(horizontal = 8.dp, vertical = 3.dp),
             color = Color.White, fontSize = 11.sp,
         )
@@ -147,10 +160,14 @@ fun Tile(w: Wall, aspect: Float, selected: Boolean, done: Boolean, selMode: Bool
     }
 }
 
-/** Одна страница просмотра: пинч-зум, перетаскивание, двойной тап, тап = скрыть/показать интерфейс. */
+/**
+ * Одна страница просмотра. Картинка рисуется в полном размере "cover" (без обрезки по размеру контейнера),
+ * поэтому её можно двигать и масштабировать; контейнер лишь обрезает лишнее по краям экрана.
+ */
 @Composable
 fun ZoomPage(w: Wall, whole: Boolean, onTap: () -> Unit) {
     val ctx = LocalContext.current
+    val density = LocalDensity.current
     val tap by rememberUpdatedState(onTap)
     val dims = remember(w.id) { w.resolution.split("x").map { it.toFloat() } }
     val iw = dims[0]
@@ -172,7 +189,7 @@ fun ZoomPage(w: Wall, whole: Boolean, onTap: () -> Unit) {
     }
 
     Box(
-        Modifier.fillMaxSize()
+        Modifier.fillMaxSize().clipToBounds()
             .onSizeChanged { cw = it.width.toFloat(); ch = it.height.toFloat() }
             .pointerInput(w.id) {
                 detectTapGestures(
@@ -204,13 +221,16 @@ fun ZoomPage(w: Wall, whole: Boolean, onTap: () -> Unit) {
                         }
                     } while (ev.changes.any { it.pressed })
                 }
-            }
+            },
+        contentAlignment = Alignment.Center,
     ) {
+        val dwDp = with(density) { (iw * cover()).toDp() }
+        val dhDp = with(density) { (ih * cover()).toDp() }
         AsyncImage(
             model = ImageRequest.Builder(ctx).data(w.path).size(Size(4096, 4096)).scale(Scale.FIT).crossfade(true).build(),
             contentDescription = w.id,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxSize().graphicsLayer {
+            contentScale = ContentScale.FillBounds,
+            modifier = Modifier.requiredSize(dwDp, dhDp).graphicsLayer {
                 scaleX = zoom; scaleY = zoom; translationX = ox; translationY = oy
             },
         )
@@ -219,7 +239,7 @@ fun ZoomPage(w: Wall, whole: Boolean, onTap: () -> Unit) {
 
 @Composable
 fun Viewer(
-    list: List<Wall>, start: Int, done: Set<String>, hasMore: Boolean, busy: Boolean, apikey: String,
+    list: List<Wall>, start: Int, lang: String, dark: Boolean, done: Set<String>, hasMore: Boolean, busy: Boolean, apikey: String,
     onNeedMore: () -> Unit, onDownload: (Wall) -> Unit, onTag: (String) -> Unit, onClose: () -> Unit,
 ) {
     val ctx = LocalContext.current
@@ -233,12 +253,17 @@ fun Viewer(
     DisposableEffect(ui) {
         val c = WindowCompat.getInsetsController((ctx as Activity).window, view)
         c.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        c.isAppearanceLightStatusBars = false
+        c.isAppearanceLightNavigationBars = false
         if (ui) c.show(WindowInsetsCompat.Type.systemBars()) else c.hide(WindowInsetsCompat.Type.systemBars())
         onDispose { }
     }
     DisposableEffect(Unit) {
         onDispose {
-            WindowCompat.getInsetsController((ctx as Activity).window, view).show(WindowInsetsCompat.Type.systemBars())
+            val c = WindowCompat.getInsetsController((ctx as Activity).window, view)
+            c.show(WindowInsetsCompat.Type.systemBars())
+            c.isAppearanceLightStatusBars = !dark
+            c.isAppearanceLightNavigationBars = !dark
         }
     }
     LaunchedEffect(pager.currentPage, list.size, hasMore, busy) {
@@ -259,9 +284,9 @@ fun Viewer(
                 Modifier.fillMaxWidth().background(Color(0x66000000)).statusBarsPadding().padding(12.dp),
                 horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically,
             ) {
-                Pill("✕ Закрыть", false, onClose)
+                Pill(tx(lang, "close"), false, onClose)
                 Text("${pager.currentPage + 1} / ${list.size}", color = Color.White)
-                Pill(if (whole) "Как на экране" else "Целиком", false) { whole = !whole }
+                Pill(if (whole) tx(lang, "as_screen") else tx(lang, "whole"), false) { whole = !whole }
             }
         }
         AnimatedVisibility(ui, Modifier.align(Alignment.BottomCenter), enter = fadeIn(), exit = fadeOut()) {
@@ -270,27 +295,27 @@ fun Viewer(
                     .background(Color(0xB3000000), RoundedCornerShape(28.dp)).padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Text((cur?.resolution ?: "") + if (cur != null && cur.id in done) " · уже скачано" else "", color = Color.White)
+                Text((cur?.resolution ?: "") + if (cur != null && cur.id in done) tx(lang, "already") else "", color = Color.White)
                 if (tags.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     tags.forEach { t -> Pill(t, false) { onTag(t) } }
                 }
-                Text("Тап — скрыть/показать интерфейс · щипок и двойной тап — масштаб · свайп — следующие обои",
-                    color = Color(0xFFB0B0B0), fontSize = 11.sp)
-                Button({ cur?.let(onDownload) }, shape = CircleShape, enabled = !busy && cur != null) { Text("Скачать") }
+                Text(tx(lang, "gesture_hint"), color = Color(0xFFB0B0B0), fontSize = 11.sp)
+                Button({ cur?.let(onDownload) }, shape = CircleShape, enabled = !busy && cur != null) { Text(tx(lang, "download")) }
             }
         }
     }
 }
 
 @Composable
-fun Main() {
+fun Main(cfg: Cfg, dark: Boolean, onCfg: (Cfg) -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val cs = MaterialTheme.colorScheme
     val (sw, sh) = remember { Screen.px(ctx) }
     val aspect = sw.toFloat() / sh
+    val lang = cfg.lang
+    fun s(key: String, vararg a: Any) = tx(lang, key, *a)
 
-    var cfg by remember { mutableStateOf(Cfg.load(ctx)) }
     var shown by remember { mutableStateOf(listOf<Wall>()) }
     var pool by remember { mutableStateOf(listOf<Wall>()) }
     var nextPage by remember { mutableIntStateOf(1) }
@@ -302,11 +327,13 @@ fun Main() {
     var selected by remember { mutableStateOf(setOf<String>()) }
     var done by remember { mutableStateOf(Saver.downloaded(ctx)) }
     var showFilters by remember { mutableStateOf(false) }
+    var showSettings by remember { mutableStateOf(false) }
     var viewIndex by remember { mutableStateOf<Int?>(null) }
     var viewerRandom by remember { mutableStateOf(false) }
     var randomList by remember { mutableStateOf(listOf<Wall>()) }
 
-    fun upd(n: Cfg) { cfg = n; n.save(ctx) }
+    fun upd(n: Cfg) = onCfg(n)
+    fun errText(e: Exception) = s("error", tx(lang, e.message ?: "?"))
     val hasMore = pool.isNotEmpty() || nextPage <= lastPage
 
     suspend fun takeMore(n: Int) {
@@ -331,14 +358,13 @@ fun Main() {
     fun search() {
         if (busy) return
         scope.launch {
-            busy = true; status = "Поиск…"
+            busy = true; status = s("searching")
             try {
                 shown = emptyList(); pool = emptyList(); nextPage = 1; lastPage = Int.MAX_VALUE
                 seen = emptySet(); selected = emptySet()
                 takeMore(PAGE_SIZE)
-                status = if (shown.isEmpty()) "Ничего не найдено. Попробуйте подгонку «Близкая» или «Любая»"
-                else "Найдено на сайте: $total. Показано: ${shown.size}"
-            } catch (e: Exception) { status = "Ошибка: ${e.message}" }
+                status = if (shown.isEmpty()) s("nothing") else s("found", total, shown.size)
+            } catch (e: Exception) { status = errText(e) }
             busy = false
         }
     }
@@ -349,8 +375,8 @@ fun Main() {
             busy = true
             try {
                 takeMore(PAGE_SIZE)
-                status = "Показано: ${shown.size}"
-            } catch (e: Exception) { status = "Ошибка: ${e.message}" }
+                status = s("shown_n", shown.size)
+            } catch (e: Exception) { status = errText(e) }
             busy = false
         }
     }
@@ -369,12 +395,12 @@ fun Main() {
     fun openRandom() {
         if (busy) return
         scope.launch {
-            busy = true; status = "Подбор случайных обоев…"
+            busy = true; status = s("picking")
             try {
                 val l = fetchRandom()
-                if (l.isEmpty()) status = "Случайных обоев по этим фильтрам не нашлось"
+                if (l.isEmpty()) status = s("no_random")
                 else { randomList = l; viewerRandom = true; viewIndex = 0; status = "" }
-            } catch (e: Exception) { status = "Ошибка: ${e.message}" }
+            } catch (e: Exception) { status = errText(e) }
             busy = false
         }
     }
@@ -395,14 +421,14 @@ fun Main() {
             var ok = 0
             var err: String? = null
             list.forEachIndexed { i, w ->
-                status = "Скачивание ${i + 1} из ${list.size}…"
+                status = s("downloading", i + 1, list.size)
                 try {
                     withContext(Dispatchers.IO) { Saver.save(ctx, w, cfg.crop, aspect) }
                     ok++
                     Saver.mark(ctx, listOf(w.id)); done = done + w.id
-                } catch (e: Exception) { err = e.message }
+                } catch (e: Exception) { err = errText(e) }
             }
-            status = "Сохранено: $ok из ${list.size} в Pictures/Wallhaven" + (err?.let { ". Ошибка: $it" } ?: "")
+            status = s("saved_n", ok, list.size) + (err?.let { ". $it" } ?: "")
             Toast.makeText(ctx, status, Toast.LENGTH_SHORT).show()
             selected = emptySet(); busy = false
         }
@@ -421,13 +447,16 @@ fun Main() {
             item(span = { GridItemSpan(maxLineSpan) }) {
                 Column {
                     Spacer(Modifier.height(24.dp))
-                    Text("Обои", fontSize = 36.sp, fontWeight = FontWeight.SemiBold)
-                    Text("Экран ${sw}×${sh} · пропорции 1:${"%.2f".format(sh.toFloat() / sw)}",
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text(s("title"), fontSize = 36.sp, fontWeight = FontWeight.SemiBold)
+                        Pill(if (dark) "☀" else "☾", false) { upd(cfg.copy(theme = if (dark) "light" else "dark")) }
+                    }
+                    Text(s("screen_info", sw, sh, "%.2f".format(java.util.Locale.ROOT, sh.toFloat() / sw)),
                         color = cs.onSurfaceVariant, fontSize = 14.sp)
                     Spacer(Modifier.height(16.dp))
                     TextField(
                         cfg.q, { upd(cfg.copy(q = it)) }, Modifier.fillMaxWidth(), singleLine = true,
-                        placeholder = { Text("Теги: +кот -машина \"фраза\" id:37") },
+                        placeholder = { Text(s("hint_q")) },
                         shape = CircleShape,
                         colors = TextFieldDefaults.colors(
                             focusedContainerColor = cs.surface, unfocusedContainerColor = cs.surface,
@@ -437,51 +466,62 @@ fun Main() {
                         keyboardActions = KeyboardActions(onSearch = { search() }),
                     )
                     Spacer(Modifier.height(10.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Button({ search() }, shape = CircleShape, enabled = !busy) { Text("Найти") }
-                        OutlinedButton({ openRandom() }, shape = CircleShape, enabled = !busy) { Text("Случайные") }
-                        Pill(if (showFilters) "Фильтры ▴" else "Фильтры ▾", showFilters) { showFilters = !showFilters }
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Button({ search() }, shape = CircleShape, enabled = !busy) { Text(s("find")) }
+                        OutlinedButton({ openRandom() }, shape = CircleShape, enabled = !busy) { Text(s("random")) }
+                        Pill(s("filters") + if (showFilters) " ▴" else " ▾", showFilters) { showFilters = !showFilters }
+                        Pill(s("settings") + if (showSettings) " ▴" else " ▾", showSettings) { showSettings = !showSettings }
                     }
                     if (showFilters) {
-                        Group("Разрешение") {
-                            PillRow(listOf("Не меньше" to "atleast", "Точно" to "exact"), cfg.mode) { upd(cfg.copy(mode = it)) }
+                        Group(s("g_res")) {
+                            PillRow(listOf(s("atleast") to "atleast", s("exact") to "exact"), cfg.mode) { upd(cfg.copy(mode = it)) }
                             OutlinedTextField(cfg.res, { upd(cfg.copy(res = it)) }, Modifier.fillMaxWidth(), singleLine = true,
-                                label = { Text("Ширина x высота") }, shape = RoundedCornerShape(16.dp))
+                                label = { Text(s("wxh")) }, shape = RoundedCornerShape(16.dp))
                             PillRow(
-                                listOf("Как экран ${sw}x${sh}" to "${sw}x${sh}", "1080x1920" to "1080x1920",
-                                    "1440x2560" to "1440x2560", "Любое" to ""),
+                                listOf(s("like_screen", "${sw}x${sh}") to "${sw}x${sh}", "1080x1920" to "1080x1920",
+                                    "1440x2560" to "1440x2560", s("any_res") to ""),
                                 cfg.res,
                             ) { upd(cfg.copy(res = it)) }
                         }
-                        Group("Пропорции") {
-                            Text("Ориентация на сайте", color = cs.onSurfaceVariant, fontSize = 13.sp)
-                            PillRow(listOf("Портрет" to "portrait", "Любая" to "", "Альбом" to "landscape"), cfg.ratios) { upd(cfg.copy(ratios = it)) }
-                            Text("Подгонка под экран телефона", color = cs.onSurfaceVariant, fontSize = 13.sp)
-                            PillRow(listOf("Точная" to "exact", "Близкая" to "close", "Любая" to "any"), cfg.fit) { upd(cfg.copy(fit = it)) }
+                        Group(s("g_ratio")) {
+                            Text(s("orient"), color = cs.onSurfaceVariant, fontSize = 13.sp)
+                            PillRow(listOf(s("portrait") to "portrait", s("any_f") to "", s("landscape") to "landscape"), cfg.ratios) { upd(cfg.copy(ratios = it)) }
+                            Text(s("fit_label"), color = cs.onSurfaceVariant, fontSize = 13.sp)
+                            PillRow(listOf(s("fit_exact") to "exact", s("fit_close") to "close", s("any_f") to "any"), cfg.fit) { upd(cfg.copy(fit = it)) }
                         }
-                        Group("Сортировка") {
+                        Group(s("g_sort")) {
                             PillRow(
-                                listOf("Топ" to "toplist", "Случайно" to "random", "Новые" to "date_added",
-                                    "Избранное" to "favorites", "Просмотры" to "views", "Релевантность" to "relevance"),
+                                listOf(s("s_toplist") to "toplist", s("s_random") to "random", s("s_new") to "date_added",
+                                    s("s_fav") to "favorites", s("s_views") to "views", s("s_rel") to "relevance"),
                                 cfg.sorting,
                             ) { upd(cfg.copy(sorting = it)) }
                         }
-                        Group("Категории и контент") {
+                        Group(s("g_cat")) {
                             SwitchRow("General", cfg.general) { upd(cfg.copy(general = it)) }
                             SwitchRow("Anime", cfg.anime) { upd(cfg.copy(anime = it)) }
                             SwitchRow("People", cfg.people) { upd(cfg.copy(people = it)) }
                             SwitchRow("SFW", cfg.sfw) { upd(cfg.copy(sfw = it)) }
                             SwitchRow("Sketchy", cfg.sketchy) { upd(cfg.copy(sketchy = it)) }
-                            SwitchRow("NSFW (нужен API-ключ)", cfg.nsfw) { upd(cfg.copy(nsfw = it)) }
+                            SwitchRow(s("nsfw_key"), cfg.nsfw) { upd(cfg.copy(nsfw = it)) }
                             OutlinedTextField(cfg.apikey, { upd(cfg.copy(apikey = it)) }, Modifier.fillMaxWidth(), singleLine = true,
-                                label = { Text("API-ключ (необязательно)") }, shape = RoundedCornerShape(16.dp))
+                                label = { Text(s("apikey")) }, shape = RoundedCornerShape(16.dp))
                         }
-                        Group("Сохранение") {
-                            PillRow(listOf("Под экран (обрезка)" to true, "Оригинал" to false), cfg.crop) { upd(cfg.copy(crop = it)) }
-                            Text("Файлы попадают в галерею: Pictures/Wallhaven", color = cs.onSurfaceVariant, fontSize = 13.sp)
+                        Text(s("apply_hint"), Modifier.padding(top = 8.dp), color = cs.onSurfaceVariant, fontSize = 12.sp)
+                    }
+                    if (showSettings) {
+                        Group(s("g_theme")) {
+                            PillRow(listOf(s("th_sys") to "system", s("th_light") to "light", s("th_dark") to "dark"), cfg.theme) { upd(cfg.copy(theme = it)) }
                         }
-                        Text("Изменения фильтров применяются при следующем нажатии «Найти».",
-                            Modifier.padding(top = 8.dp), color = cs.onSurfaceVariant, fontSize = 12.sp)
+                        Group(s("g_lang")) {
+                            PillRow(
+                                listOf("Русский" to "ru", "English" to "en", "Deutsch" to "de", "Français" to "fr", "中文" to "zh"),
+                                cfg.lang,
+                            ) { status = ""; upd(cfg.copy(lang = it)) }
+                        }
+                        Group(s("g_save")) {
+                            PillRow(listOf(s("save_crop") to true, s("save_orig") to false), cfg.crop) { upd(cfg.copy(crop = it)) }
+                            Text(s("save_hint"), color = cs.onSurfaceVariant, fontSize = 13.sp)
+                        }
                     }
                     if (status.isNotEmpty()) Text(status, Modifier.padding(top = 12.dp), color = cs.onSurfaceVariant, fontSize = 13.sp)
                     Spacer(Modifier.height(6.dp))
@@ -489,7 +529,7 @@ fun Main() {
             }
             items(shown, key = { it.id }) { w ->
                 Tile(
-                    w, aspect, w.id in selected, w.id in done, selected.isNotEmpty(),
+                    w, aspect, lang, w.id in selected, w.id in done, selected.isNotEmpty(),
                     onClick = {
                         if (selected.isNotEmpty()) selected = if (w.id in selected) selected - w.id else selected + w.id
                         else { viewerRandom = false; viewIndex = shown.indexOfFirst { it.id == w.id } }
@@ -499,7 +539,7 @@ fun Main() {
             }
             if (shown.isNotEmpty() && hasMore) item(span = { GridItemSpan(maxLineSpan) }) {
                 Box(Modifier.fillMaxWidth().padding(8.dp), contentAlignment = Alignment.Center) {
-                    OutlinedButton({ more() }, shape = CircleShape, enabled = !busy) { Text("Показать ещё $PAGE_SIZE") }
+                    OutlinedButton({ more() }, shape = CircleShape, enabled = !busy) { Text(s("more", PAGE_SIZE)) }
                 }
             }
         }
@@ -509,10 +549,10 @@ fun Main() {
             shape = CircleShape, color = cs.surface, shadowElevation = 10.dp,
         ) {
             Row(Modifier.padding(8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                TextButton({ selected = emptySet() }) { Text("Отмена") }
-                TextButton({ selected = shown.map { it.id }.toSet() }) { Text("Все") }
+                TextButton({ selected = emptySet() }) { Text(s("cancel")) }
+                TextButton({ selected = shown.map { it.id }.toSet() }) { Text(s("all")) }
                 Button({ download(shown.filter { it.id in selected }) }, shape = CircleShape, enabled = !busy) {
-                    Text("Скачать (${selected.size})")
+                    Text(s("download_n", selected.size))
                 }
             }
         }
@@ -522,7 +562,7 @@ fun Main() {
     val vi = viewIndex
     if (vi != null && vList.isNotEmpty()) {
         Viewer(
-            list = vList, start = vi, done = done,
+            list = vList, start = vi, lang = lang, dark = dark, done = done,
             hasMore = viewerRandom || hasMore, busy = busy, apikey = cfg.apikey,
             onNeedMore = { if (viewerRandom) moreRandom() else more() },
             onDownload = { download(listOf(it)) },
