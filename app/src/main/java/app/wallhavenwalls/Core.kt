@@ -15,6 +15,9 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 
+fun defaultLang(): String =
+    java.util.Locale.getDefault().language.let { if (it in listOf("ru", "en", "de", "fr", "zh")) it else "en" }
+
 data class Cfg(
     val q: String = "",
     val mode: String = "atleast",
@@ -30,6 +33,8 @@ data class Cfg(
     val nsfw: Boolean = false,
     val apikey: String = "",
     val crop: Boolean = true,
+    val theme: String = "system",
+    val lang: String = defaultLang(),
 ) {
     fun save(c: Context) {
         c.getSharedPreferences("cfg", 0).edit()
@@ -37,7 +42,8 @@ data class Cfg(
             .putString("ratios", ratios).putString("fit", fit).putString("sorting", sorting)
             .putBoolean("general", general).putBoolean("anime", anime).putBoolean("people", people)
             .putBoolean("sfw", sfw).putBoolean("sketchy", sketchy).putBoolean("nsfw", nsfw)
-            .putString("apikey", apikey).putBoolean("crop", crop).apply()
+            .putString("apikey", apikey).putBoolean("crop", crop)
+            .putString("theme", theme).putString("lang", lang).apply()
     }
 
     companion object {
@@ -52,6 +58,7 @@ data class Cfg(
                 people = p.getBoolean("people", d.people), sfw = p.getBoolean("sfw", d.sfw),
                 sketchy = p.getBoolean("sketchy", d.sketchy), nsfw = p.getBoolean("nsfw", d.nsfw),
                 apikey = p.getString("apikey", d.apikey)!!, crop = p.getBoolean("crop", d.crop),
+                theme = p.getString("theme", d.theme)!!, lang = p.getString("lang", d.lang)!!,
             )
         }
     }
@@ -111,7 +118,7 @@ object Api {
             if (con.responseCode == 429) { con.disconnect(); Thread.sleep(5000); return@repeat }
             try { return con.inputStream.use { it.readBytes() } } finally { con.disconnect() }
         }
-        throw RuntimeException("Превышен лимит запросов (45/мин)")
+        throw RuntimeException("err_rate")
     }
 
     private fun get(url: String) = String(bytes(url), Charsets.UTF_8)
@@ -156,7 +163,7 @@ object Saver {
             while ((o.outWidth / s).toLong() * (o.outHeight / s) > 24_000_000L) s *= 2
             val bmp = BitmapFactory.decodeByteArray(out, 0, out.size,
                 BitmapFactory.Options().apply { inSampleSize = s })
-                ?: throw RuntimeException("Не удалось декодировать изображение")
+                ?: throw RuntimeException("err_decode")
             val bw = bmp.width
             val bh = bmp.height
             val region = if (bw.toFloat() / bh > aspect) {
@@ -180,7 +187,7 @@ object Saver {
         }
         val res = ctx.contentResolver
         val uri = res.insert(MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), values)
-            ?: throw RuntimeException("Не удалось создать файл")
+            ?: throw RuntimeException("err_file")
         try {
             res.openOutputStream(uri)!!.use { it.write(out) }
             values.clear()
