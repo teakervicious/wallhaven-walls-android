@@ -152,7 +152,7 @@ object Saver {
         ctx.getSharedPreferences("dl", 0).edit().putStringSet("ids", downloaded(ctx) + ids).apply()
     }
 
-    fun save(ctx: Context, w: Wall, crop: Boolean, aspect: Float) {
+    fun save(ctx: Context, w: Wall, crop: Boolean, aspect: Float, view: FloatArray? = null) {
         val png = w.path.endsWith(".png", true)
         var out = Api.bytes(w.path)
         var suffix = ""
@@ -166,7 +166,13 @@ object Saver {
                 ?: throw RuntimeException("err_decode")
             val bw = bmp.width
             val bh = bmp.height
-            val region = if (bw.toFloat() / bh > aspect) {
+            val region = if (view != null && view.size == 4) {
+                val x = (view[0] * bw).toInt().coerceIn(0, bw - 1)
+                val y = (view[1] * bh).toInt().coerceIn(0, bh - 1)
+                val rw = ((view[2] - view[0]) * bw).toInt().coerceIn(1, bw - x)
+                val rh = ((view[3] - view[1]) * bh).toInt().coerceIn(1, bh - y)
+                listOf(x, y, rw, rh)
+            } else if (bw.toFloat() / bh > aspect) {
                 val nw = (bh * aspect).toInt(); listOf((bw - nw) / 2, 0, nw, bh)
             } else {
                 val nh = (bw / aspect).toInt(); listOf(0, (bh - nh) / 2, bw, nh)
