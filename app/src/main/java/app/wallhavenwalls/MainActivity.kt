@@ -165,7 +165,7 @@ fun Tile(w: Wall, aspect: Float, lang: String, selected: Boolean, done: Boolean,
  * поэтому её можно двигать и масштабировать; контейнер лишь обрезает лишнее по краям экрана.
  */
 @Composable
-fun ZoomPage(w: Wall, whole: Boolean, onTap: () -> Unit) {
+fun ZoomPage(w: Wall, whole: Boolean, onRegion: (FloatArray?) -> Unit, onTap: () -> Unit) {
     val ctx = LocalContext.current
     val density = LocalDensity.current
     val tap by rememberUpdatedState(onTap)
@@ -186,6 +186,20 @@ fun ZoomPage(w: Wall, whole: Boolean, onTap: () -> Unit) {
     LaunchedEffect(whole, cw, ch) {
         zoom = if (whole) fitFactor() else 1f
         ox = 0f; oy = 0f
+    }
+
+    // Видимый фрагмент оригинала в долях (left, top, right, bottom) — именно он сохраняется при «Под экран»
+    LaunchedEffect(zoom, ox, oy, cw, ch) {
+        if (zoom < 0.999f || cw <= 1f) {
+            onRegion(null)
+        } else {
+            val k = cover() * zoom
+            val wn = min(1f, cw / k / iw)
+            val hn = min(1f, ch / k / ih)
+            val l = (0.5f - wn / 2f - ox / k / iw).coerceIn(0f, max(0f, 1f - wn))
+            val t = (0.5f - hn / 2f - oy / k / ih).coerceIn(0f, max(0f, 1f - hn))
+            onRegion(floatArrayOf(l, t, min(1f, l + wn), min(1f, t + hn)))
+        }
     }
 
     Box(
@@ -240,7 +254,7 @@ fun ZoomPage(w: Wall, whole: Boolean, onTap: () -> Unit) {
 @Composable
 fun Viewer(
     list: List<Wall>, start: Int, lang: String, dark: Boolean, done: Set<String>, hasMore: Boolean, busy: Boolean, apikey: String,
-    onNeedMore: () -> Unit, onDownload: (Wall) -> Unit, onTag: (String) -> Unit, onClose: () -> Unit,
+    onNeedMore: () -> Unit, onDownload: (Wall, FloatArray?) -> Unit, onTag: (String) -> Unit, onClose: () -> Unit,
 ) {
     val ctx = LocalContext.current
     val view = LocalView.current
@@ -248,6 +262,7 @@ fun Viewer(
     var ui by remember { mutableStateOf(true) }
     var whole by remember { mutableStateOf(false) }
     var tags by remember { mutableStateOf(listOf<String>()) }
+    val regions = remember { mutableMapOf<String, FloatArray?>() }
     val cur = list.getOrNull(pager.currentPage)
 
     DisposableEffect(ui) {
@@ -277,7 +292,7 @@ fun Viewer(
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         HorizontalPager(pager, Modifier.fillMaxSize(), beyondViewportPageCount = 1, key = { list[it].id }) { i ->
-            ZoomPage(list[i], whole) { ui = !ui }
+            ZoomPage(list[i], whole, { r -> regions[list[i].id] = r }) { ui = !ui }
         }
         AnimatedVisibility(ui, Modifier.align(Alignment.TopCenter), enter = fadeIn(), exit = fadeOut()) {
             Row(
@@ -300,7 +315,7 @@ fun Viewer(
                     tags.forEach { t -> Pill(t, false) { onTag(t) } }
                 }
                 Text(tx(lang, "gesture_hint"), color = Color(0xFFB0B0B0), fontSize = 11.sp)
-                Button({ cur?.let(onDownload) }, shape = CircleShape, enabled = !busy && cur != null) { Text(tx(lang, "download")) }
+                Button({ cur?.let { onDownload(it, regions[it.id]) } }, shape = CircleShape, enabled = !busy && cur != null) { Text(tx(lang, "download")) }
             }
         }
     }
@@ -414,7 +429,7 @@ fun Main(cfg: Cfg, dark: Boolean, onCfg: (Cfg) -> Unit) {
         }
     }
 
-    fun download(list: List<Wall>) {
+    fun download(list: List<Wall>, regions: Map<String, FloatArray?> = emptyMap()) {
         if (busy || list.isEmpty()) return
         scope.launch {
             busy = true
@@ -423,7 +438,7 @@ fun Main(cfg: Cfg, dark: Boolean, onCfg: (Cfg) -> Unit) {
             list.forEachIndexed { i, w ->
                 status = s("downloading", i + 1, list.size)
                 try {
-                    withContext(Dispatchers.IO) { Saver.save(ctx, w, cfg.crop, aspect) }
+                    withContext(Dispatchers.IO) { Saver.save(ctx, w, cfg.crop, aspect, regions[w.id]) }
                     ok++
                     Saver.mark(ctx, listOf(w.id)); done = done + w.id
                 } catch (e: Exception) { err = errText(e) }
@@ -565,7 +580,7 @@ fun Main(cfg: Cfg, dark: Boolean, onCfg: (Cfg) -> Unit) {
             list = vList, start = vi, lang = lang, dark = dark, done = done,
             hasMore = viewerRandom || hasMore, busy = busy, apikey = cfg.apikey,
             onNeedMore = { if (viewerRandom) moreRandom() else more() },
-            onDownload = { download(listOf(it)) },
+            onDownload = { w, r -> download(listOf(w), mapOf(w.id to r)) },
             onTag = { t -> upd(cfg.copy(q = (cfg.q + " \"" + t + "\"").trim())); viewIndex = null },
             onClose = { viewIndex = null },
         )
