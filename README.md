@@ -51,6 +51,8 @@ Changelog
 
 2.0 — download-only concept, screen-aware filtering, HyperOS-style design.
 
+- **2.2.1** — "Fit to screen" now saves the fragment you selected in the preview, not the center crop.
+
 Tech / Технологии
 Kotlin, Jetpack Compose (Material 3), Coil, Wallhaven API v1 (/search, /w/{id}), MediaStore, GitHub Actions.
 
