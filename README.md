@@ -45,13 +45,13 @@ gradle assembleDebug
 JDK 17, Android SDK 34, Gradle 8.9. The APK appears in app/build/outputs/apk/debug/.
 
 Changelog
-2.2 — fixed the fullscreen preview showing only part of the image; added light/dark theme switch; added 5 interface languages.
+**2.2.1** — "Fit to screen" now saves the fragment you selected in the preview, not the center crop.
 
-2.1 — 6 wallpapers per page; fullscreen viewer with swipe, zoom and hide-UI tap; random wallpapers.
+**2.2** — fixed the fullscreen preview showing only part of the image; added light/dark theme switch; added 5 interface languages.
 
-2.0 — download-only concept, screen-aware filtering, HyperOS-style design.
+**2.1** — 6 wallpapers per page; fullscreen viewer with swipe, zoom and hide-UI tap; random wallpapers.
 
-- **2.2.1** — "Fit to screen" now saves the fragment you selected in the preview, not the center crop.
+**2.0** — download-only concept, screen-aware filtering, HyperOS-style design.
 
 Tech / Технологии
 Kotlin, Jetpack Compose (Material 3), Coil, Wallhaven API v1 (/search, /w/{id}), MediaStore, GitHub Actions.
